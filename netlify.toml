@@ -1,0 +1,5 @@
+# Static-site hosting of the client only (the WebSocket server must be hosted elsewhere).
+# Set the environment variable SERVER_URL=wss://your-server in the Netlify dashboard.
+[build]
+  command = "npm ci && npm run build"
+  publish = "client/dist"

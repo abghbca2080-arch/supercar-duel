@@ -1,0 +1,12 @@
+# Render.com blueprint: one web service that serves the site + WebSocket server (same origin, nothing to configure).
+services:
+  - type: web
+    name: supercar-duel
+    runtime: node
+    plan: free
+    buildCommand: npm ci && npm run build
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: LAPS
+        value: "3"
