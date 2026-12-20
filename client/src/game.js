@@ -31,7 +31,7 @@ export class Game {
     const px = screen.width * screen.height * Math.pow(devicePixelRatio || 1, 2);
     this.q = QUAL[p.get('q')] || (px > 5.5e6 ? QUAL.medium : QUAL.high);
     this.minInterval = p.get('fps') ? 1000 / +p.get('fps') : 0;
-    this.send = send; this.mode = 'attract'; this.role = -1; this.room = null; this.inputOn = false;
+    this.send = send; this.mode = 'attract'; this.role = -1; this.room = null; this.inputOn = false; this.solo = null;
     this.keys = { up: false, down: false, left: false, right: false, handbrake: false }; this.steer = 0;
     this.snaps = []; this.off = 0; this.haveOff = false; this.delay = 0.09; this.latest = null; this.last = 0; this.raf = 0; this.fps = 0; this.fc = 0; this.ft = 0;
     this.view = Array.from({ length: MAX_PLAYERS }, (_, i) => ({ slot: i, active: false, x: 0, z: 0, yaw: 0, v: 0, steer: 0, prog: 0, flags: 0, lap: 0 }));
@@ -81,6 +81,24 @@ export class Game {
     }
   }
   clearRoom() { this.room = null; this.role = -1; this.mode = 'attract'; this.inputOn = false; this.snaps.length = 0; this.latest = null; this.placeOnGrid(); this.setRoom(null); }
+  startSolo(name, color) {
+    this.solo = { car: makeCar(this.track, 0), name, color, state: 'countdown', countdown: 4, time: 0, snapAcc: 0 };
+    this.role = 0; this.room = { state: 'countdown', laps: this.track.laps, players: [{ name, color }, null] };
+    this.snaps.length = 0; this.haveOff = false; this.latest = null; this.setRoom(this.room, 0); this.setMode('play'); this.inputOn = true;
+    this.soloStep(0);
+  }
+  soloStep(dt) {
+    const s = this.solo; if (!s) return;
+    if (s.state === 'countdown') { s.countdown = Math.max(0, s.countdown - dt); if (!s.countdown) s.state = 'racing'; }
+    else if (s.state === 'racing') {
+      s.time += dt;
+      const ev = stepCar(s.car, { th: this.keys.up ? 1 : 0, br: this.keys.down || this.keys.handbrake ? 1 : 0, st: (this.keys.left ? 1 : 0) - (this.keys.right ? 1 : 0) }, dt, this.track, s.time, false);
+      if (ev?.type === 'finish') { s.state = 'finished'; this.inputOn = false; for (const k in this.keys) this.keys[k] = false; }
+    }
+    const c = s.car, st = { T: performance.now() / 1000, st: ({ countdown: 1, racing: 2, finished: 3 })[s.state], cd: s.countdown, rt: s.time, rk: [0], cars: { 0: { x: c.x, z: c.z, yaw: c.yaw, v: c.v, steer: c.steer, prog: c.prog, flags: c.flags, lap: c.lap } }, arrive: performance.now() / 1000 };
+    this.latest = st; this.view[0].active = true;
+    Object.assign(this.view[0], st.cars[0]);
+  }
   setMode(m) { this.mode = m; this.inputOn = m === 'play'; if (m === 'play') { this.smYaw = this.view[Math.max(0, this.role)].yaw; this.camSnap = true; } else for (const k in this.keys) this.keys[k] = false; }
   onSnap(m) {
     const cars = {}; for (const a of m.c) cars[a[0]] = { x: a[1], z: a[2], yaw: a[3], v: a[4], steer: a[5], prog: a[6], flags: a[7], lap: a[8] };
@@ -117,6 +135,7 @@ export class Game {
     }
   }
   sendInput(dt) {
+    if (this.solo) { this.soloStep(dt); return; }
     if (!this.inputOn || !this.room) return;
     const k = this.keys, target = (k.left ? 1 : 0) - (k.right ? 1 : 0);
     this.steer = target;
@@ -179,7 +198,7 @@ export class Game {
     const L = this.latest, me = this.view[this.role], now = performance.now() / 1000;
     const rank = L && L.rk ? L.rk.indexOf(this.role) + 1 : 0;
     return { st: L ? L.st : 0, cd: L ? Math.max(0, L.cd - (now - L.arrive)) : 0, rt: L ? (L.st === 2 ? L.rt + (now - L.arrive) : L.rt) : 0,
-      speed: me ? Math.round(Math.abs(me.v) * 3.6) : 0, lap: me ? Math.min(this.track.laps, me.lap + 1) : 1, laps: this.track.laps, pos: rank,
+      speed: me ? Math.round(Math.abs(me.v) * 3.6) : 0, lap: me ? Math.min(this.track.laps, me.lap + 1) : 1, laps: this.track.laps, pos: this.solo ? 1 : rank,
       gap: L && L.rk && L.rk.length === 2 && me ? Math.abs(this.view[0].prog - this.view[1].prog) : 0 };
   }
 }

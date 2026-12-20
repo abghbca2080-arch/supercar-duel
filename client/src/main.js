@@ -8,7 +8,7 @@ const ordinal = (n) => (n === 1 ? '1st' : n === 2 ? '2nd' : '–');
 const fmt = (s) => { const m = Math.floor(s / 60), r = s - m * 60; return `${m}:${r < 10 ? '0' : ''}${r.toFixed(1)}`; };
 const fmt3 = (s) => { const m = Math.floor(s / 60), r = s - m * 60; return `${m}:${r < 10 ? '0' : ''}${r.toFixed(2)}`; };
 
-const S = { room: null, slot: -1, created: false, results: null, busy: false, color: 0 };
+const S = { room: null, slot: -1, created: false, results: null, busy: false, color: 0, solo: false };
 const net = new Net();
 let game;
 try { game = new Game($('#scene'), { send: (m) => net.send(m) }); }
@@ -56,6 +56,11 @@ async function run(fn, btn) {
 
 /* ---------- home actions ---------- */
 $('#btn-quick').onclick = (e) => run(async () => { await ensure(); S.created = false; onJoined(await net.request({ t: 'quick', name: name(), color: S.color }, ['joined'])); }, e.currentTarget);
+$('#btn-solo').onclick = () => {
+  S.room = { state: 'racing', laps: game.track.laps, track: game.track.name, players: [{ name: name(), color: S.color }, null] };
+  S.slot = 0; S.results = null; S.solo = true; game.startSolo(name(), S.color); show(''); $('#hud').hidden = false; $('#result').hidden = true; $('#hud-leave').hidden = false;
+  renderPlates(S.room); $('#plate0 span').textContent = 'Solo race'; $('#plate1').innerHTML = '';
+};
 $('#btn-create').onclick = (e) => run(async () => { await ensure(); S.created = true; onJoined(await net.request({ t: 'create', name: name(), color: S.color }, ['joined'])); }, e.currentTarget);
 $('#btn-join').onclick = () => { show('join'); $('#join-code').focus(); };
 $('#btn-join-back').onclick = () => show('home');
@@ -81,20 +86,20 @@ net.on('left', () => goHome());
 net.on('error', (m) => { if (!S.busy) toast(m.message, true); });
 net.on('event', (m) => { if (m.type === 'lap' && m.slot === S.slot) toast(`Lap ${m.lap} done · ${fmt3(m.time)}`); });
 net.onStatus((s) => { $('#conn').hidden = s === 'open' || !S.room; });
-function goHome() { S.room = null; S.slot = -1; S.results = null; S.created = false; game.clearRoom(); $('#hud').hidden = true; $('#result').hidden = true; $('#countdown').hidden = true; $('#notice').hidden = true; $('#conn').hidden = true; show('home'); }
+function goHome() { S.room = null; S.slot = -1; S.results = null; S.created = false; S.solo = false; game.solo = null; game.clearRoom(); $('#hud').hidden = true; $('#result').hidden = true; $('#countdown').hidden = true; $('#notice').hidden = true; $('#conn').hidden = true; show('home'); }
 function confirmLeave() {
   const racing = S.room && (S.room.state === 'countdown' || S.room.state === 'racing');
   $('#leave-title').textContent = racing ? 'Leave the race?' : 'Leave this room?';
-  $('#leave-message').textContent = racing
+  $('#leave-message').textContent = S.solo ? 'Your solo run will end and you will return to the main menu.' : racing
     ? 'Are you sure you want to surrender? Your opponent will be awarded the win.'
     : 'Are you sure you want to leave? You will return to the main menu.';
-  $('#leave-confirm').textContent = racing ? 'SURRENDER & LEAVE' : 'LEAVE ROOM';
+  $('#leave-confirm').textContent = S.solo ? 'END SOLO RUN' : racing ? 'SURRENDER & LEAVE' : 'LEAVE ROOM';
   $('#leave-dialog').showModal();
 }
 $('#leave-cancel').onclick = () => $('#leave-dialog').close();
 $('#leave-confirm').onclick = () => {
   $('#leave-dialog').close();
-  net.send({ t: 'leave' }); goHome();
+  if (!S.solo) net.send({ t: 'leave' }); goHome();
 };
 for (const b of document.querySelectorAll('[data-leave]')) b.onclick = confirmLeave;
 
@@ -147,6 +152,11 @@ function renderPlates(r) {
     el.innerHTML = `<div class="no" style="--c:${CAR_COLORS[p.color].hex}">${i + 1}</div><div><b>${esc(p.name)}${i === S.slot ? ' (you)' : ''}</b><span>${p.connected ? 'Connected' : 'Disconnected'}</span></div>`; });
 }
 function showResults() {
+  if (S.solo && game.solo) {
+    const box = $('#result'); box.hidden = false;
+    box.innerHTML = `<div class="card"><h2 class="win">RACE COMPLETE</h2><div class="sub">You finished ${game.track.laps} laps in ${fmt3(game.solo.time)}.</div><div class="row"><button class="primary" id="btn-rematch">RACE AGAIN</button><button class="danger" id="btn-quit">MAIN MENU</button></div></div>`;
+    $('#btn-rematch').onclick = () => $('#btn-solo').click(); $('#btn-quit').onclick = goHome; return;
+  }
   const res = S.results, r = S.room; if (!res || !r) return;
   const won = res.winner === S.slot, box = $('#result'); box.hidden = false;
   const why = res.reason === 'forfeit' ? `${esc(res.quitter || 'The other player')} left the race.` : 'First across the line after ' + r.laps + (r.laps === 1 ? ' lap.' : ' laps.');
@@ -165,5 +175,6 @@ setInterval(() => {
   const cd = $('#countdown');
   if (h.st === 1) { cd.hidden = false; cd.className = ''; cd.textContent = Math.max(1, Math.ceil(h.cd)); }
   else if (h.st === 2 && h.rt < 1.6) { cd.hidden = false; cd.className = 'go'; cd.textContent = 'GO!'; } else cd.hidden = true;
+  if (S.solo && h.st === 3 && $('#result').hidden) showResults();
   for (let i = 0; i < 2; i++) { const p = r.players[i]; if (p) { const sp = $('#plate' + i + ' span'); if (sp) sp.textContent = p.connected ? `Lap ${Math.min(r.laps, game.view[i].lap + 1)}/${r.laps}` : 'Disconnected'; } }
 }, 100);
