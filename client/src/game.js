@@ -4,7 +4,8 @@ import { Atmosphere } from './lib/atmosphere.js';
 import { Car } from './lib/car.js';
 import { buildCircuit } from './lib/circuit.js';
 import { clamp, damp } from './lib/util.js';
-import { TRACK, buildTrack, gridSlot, MAX_PLAYERS } from '../../shared/track.js';
+import { TRACK, buildTrack, gridSlot, nearest, MAX_PLAYERS } from '../../shared/track.js';
+import { makeCar, stepCar } from '../../shared/sim.js';
 import { CAR_COLORS } from './colors.js';
 
 const QUAL = {
@@ -31,7 +32,7 @@ export class Game {
     this.q = QUAL[p.get('q')] || (px > 5.5e6 ? QUAL.medium : QUAL.high);
     this.minInterval = p.get('fps') ? 1000 / +p.get('fps') : 0;
     this.send = send; this.mode = 'attract'; this.role = -1; this.room = null; this.inputOn = false;
-    this.keys = { up: false, down: false, left: false, right: false }; this.steer = 0;
+    this.keys = { up: false, down: false, left: false, right: false, handbrake: false }; this.steer = 0;
     this.snaps = []; this.off = 0; this.haveOff = false; this.delay = 0.09; this.latest = null; this.last = 0; this.raf = 0; this.fps = 0; this.fc = 0; this.ft = 0;
     this.view = Array.from({ length: MAX_PLAYERS }, (_, i) => ({ slot: i, active: false, x: 0, z: 0, yaw: 0, v: 0, steer: 0, prog: 0, flags: 0, lap: 0 }));
     this.dyn = this.view.map(() => ({ v: 0, yaw: 0, acc: 0, yr: 0 }));
@@ -90,7 +91,8 @@ export class Game {
   }
   sample() {
     const sn = this.snaps; if (!sn.length) return;
-    const rT = performance.now() / 1000 + this.off - this.delay, newest = sn[sn.length - 1];
+    const now = performance.now() / 1000, newest = sn[sn.length - 1];
+    const rT = now + this.off - this.delay;
     let a = sn[0], b = sn[0], ex = 0;
     if (rT >= newest.T) { a = b = newest; ex = Math.min(0.2, rT - newest.T); }
     else if (rT > sn[0].T) { for (let i = sn.length - 1; i >= 0; i--) if (sn[i].T <= rT) { a = sn[i]; b = sn[i + 1]; break; } }
@@ -100,12 +102,25 @@ export class Game {
       V.x = A.x + (B.x - A.x) * f; V.z = A.z + (B.z - A.z) * f; V.yaw = angLerp(A.yaw, B.yaw, f); V.v = A.v + (B.v - A.v) * f; V.steer = A.steer + (B.steer - A.steer) * f; V.prog = A.prog + (B.prog - A.prog) * f; V.flags = B.flags; V.lap = B.lap;
       if (ex > 0) { V.x += -Math.sin(V.yaw) * V.v * ex; V.z += -Math.cos(V.yaw) * V.v * ex; }
     }
+    // The local car is rendered at the newest authoritative state and predicted
+    // through the interpolation window. Remote cars retain delayed interpolation.
+    const mine = newest.cars[this.role];
+    if (mine && this.inputOn) {
+      const V = this.view[this.role], elapsed = clamp(now - newest.arrive, 0, 0.12);
+      const target = (this.keys.left ? 1 : 0) - (this.keys.right ? 1 : 0);
+      const steer = target || 0;
+      const yawRate = V.v * Math.tan(steer * 0.55 / (1 + Math.abs(V.v) / 28)) / 2.7;
+      V.yaw = angLerp(mine.yaw, mine.yaw + yawRate * (this.delay + elapsed), 1);
+      const travel = mine.v * (this.delay + elapsed);
+      V.x = mine.x - Math.sin(V.yaw) * travel; V.z = mine.z - Math.cos(V.yaw) * travel;
+      V.steer = steer;
+    }
   }
   sendInput(dt) {
     if (!this.inputOn || !this.room) return;
     const k = this.keys, target = (k.left ? 1 : 0) - (k.right ? 1 : 0);
-    this.steer = damp(this.steer, target, target !== 0 ? 7 : 10, dt);
-    this.send({ t: 'input', th: k.up ? 1 : 0, br: k.down ? 1 : 0, st: Math.round(this.steer * 100) / 100 });
+    this.steer = target;
+    this.send({ t: 'input', th: k.up ? 1 : 0, br: k.down || k.handbrake ? 1 : 0, st: this.steer });
   }
 
   /* ---------- view ---------- */

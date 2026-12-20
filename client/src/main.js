@@ -15,6 +15,19 @@ try { game = new Game($('#scene'), { send: (m) => net.send(m) }); }
 catch (e) { const f = $('#fatal'); f.hidden = false; f.innerHTML = '<div><h2>Your browser could not start 3D graphics</h2><p class="dim">Please enable hardware acceleration / WebGL, or try the latest Chrome, Edge or Firefox.</p></div>'; throw e; }
 window.__game = game; window.__net = net; window.__state = S;
 
+// Pointer events allow simultaneous touches and release cleanly on cancellation.
+for (const button of document.querySelectorAll('[data-control]')) {
+  const action = button.dataset.control;
+  const release = (e) => { if (e) e.preventDefault(); game.keys[action] = false; button.classList.remove('pressed'); };
+  button.addEventListener('pointerdown', (e) => {
+    if (!game.inputOn) return;
+    e.preventDefault(); button.setPointerCapture(e.pointerId); game.keys[action] = true; button.classList.add('pressed');
+  });
+  button.addEventListener('pointerup', release);
+  button.addEventListener('pointercancel', release);
+  button.addEventListener('lostpointercapture', release);
+}
+
 /* ---------- helpers ---------- */
 let toastT = 0;
 function toast(msg, isErr) { const t = $('#toast'); t.textContent = msg; t.className = 'show' + (isErr ? ' err' : ''); clearTimeout(toastT); toastT = setTimeout(() => (t.className = ''), 3600); }
